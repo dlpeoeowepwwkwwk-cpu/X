@@ -1,3 +1,235 @@
-telethon
-openai
-python-dotenv
+
+ //@version=6
+indicator("GOLD A+ SMC | S&R + Major Liquidity PRO", overlay=true, max_boxes_count=100, max_lines_count=100, max_labels_count=100)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 1. SETTINGS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+grp1 = "1. HTF Bias"
+htf = input.timeframe("60", "Higher Timeframe", group=grp1)
+emaFastLen = input.int(20, "Fast EMA", group=grp1)
+emaSlowLen = input.int(50, "Slow EMA", group=grp1)
+
+grp2 = "2. Major Support & Resistance"
+majorLen = input.int(20, "Major Swing Strength", minval=10, maxval=50, group=grp2)
+zoneATR = input.float(0.30, "S/R Zone Width (ATR)", minval=0.1, step=0.05, group=grp2)
+showSR = input.bool(true, "Show Support & Resistance Zones", group=grp2)
+showSweeps = input.bool(true, "Show Major Sweep Labels", group=grp2)
+
+grp3 = "3. A+ Signal Engine"
+structureLen = input.int(5, "BOS Lookback", minval=2, group=grp3)
+sweepBars = input.int(3, "Sweep Validity", minval=1, maxval=10, group=grp3)
+atrLen = input.int(14, "ATR Length", group=grp3)
+dispMult = input.float(1.5, "Displacement Multiplier", minval=0.5, step=0.1, group=grp3)
+requireFVG = input.bool(true, "Require FVG Confirmation", group=grp3)
+
+grp4 = "4. OB & FVG"
+showOB = input.bool(true, "Show Order Blocks", group=grp4)
+showFVG = input.bool(true, "Show FVG Zones", group=grp4)
+zoneLength = input.int(30, "Zone Extension", minval=5, maxval=100, group=grp4)
+
+grp5 = "5. Dashboard"
+showDash = input.bool(true, "Show Dashboard", group=grp5)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 2. ATR
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+float atr = ta.atr(atrLen)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 3. HTF BIAS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+f_bias() =>
+    float fast = ta.ema(close, emaFastLen)[1]
+    float slow = ta.ema(close, emaSlowLen)[1]
+    float previousClose = close[1]
+    int result = previousClose > fast and fast > slow ? 1 : previousClose < fast and fast < slow ? -1 : 0
+    result
+
+int htfBias = request.security(syminfo.tickerid, htf, f_bias(), lookahead=barmerge.lookahead_on)
+
+string biasText = htfBias == 1 ? "BULLISH" : htfBias == -1 ? "BEARISH" : "NEUTRAL"
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 4. MAJOR SUPPORT & RESISTANCE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+float majorPH = ta.pivothigh(high, majorLen, majorLen)
+float majorPL = ta.pivotlow(low, majorLen, majorLen)
+
+var float lastHigh = na
+var float lastLow = na
+
+var bool highSwept = false
+var bool lowSwept = false
+
+var box resistanceBox = na
+var box supportBox = na
+
+// Resistance zone
+if not na(majorPH)
+    lastHigh := majorPH
+    highSwept := false
+
+    if not na(resistanceBox)
+        box.delete(resistanceBox)
+
+    if showSR
+        float resWidth = nz(atr[majorLen], atr) * zoneATR
+        resistanceBox := box.new(left=bar_index-majorLen, top=majorPH+resWidth, right=bar_index+zoneLength, bottom=majorPH-resWidth, border_color=color.new(color.red, 15), bgcolor=color.new(color.red, 88), text="MAJOR RESISTANCE", text_color=color.red, text_size=size.tiny)
+
+// Support zone
+if not na(majorPL)
+    lastLow := majorPL
+    lowSwept := false
+
+    if not na(supportBox)
+        box.delete(supportBox)
+
+    if showSR
+        float supWidth = nz(atr[majorLen], atr) * zoneATR
+        supportBox := box.new(left=bar_index-majorLen, top=majorPL+supWidth, right=bar_index+zoneLength, bottom=majorPL-supWidth, border_color=color.new(color.lime, 15), bgcolor=color.new(color.lime, 88), text="MAJOR SUPPORT", text_color=color.lime, text_size=size.tiny)
+
+// Extend active zones
+if showSR
+    if not na(resistanceBox)
+        box.set_right(resistanceBox, bar_index+zoneLength)
+    if not na(supportBox)
+        box.set_right(supportBox, bar_index+zoneLength)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 5. MAJOR LIQUIDITY SWEEP
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+bool bearSweep = not na(lastHigh) and not highSwept and high > lastHigh and close < lastHigh and barstate.isconfirmed
+
+bool bullSweep = not na(lastLow) and not lowSwept and low < lastLow and close > lastLow and barstate.isconfirmed
+
+if bearSweep
+    highSwept := true
+    if showSweeps
+        label.new(bar_index, high, "BSL SWEEP", style=label.style_label_down, color=color.red, textcolor=color.white, size=size.small)
+
+if bullSweep
+    lowSwept := true
+    if showSweeps
+        label.new(bar_index, low, "SSL SWEEP", style=label.style_label_up, color=color.green, textcolor=color.white, size=size.small)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 6. DISPLACEMENT
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+float bodySize = math.abs(close-open)
+
+bool bullDisp = close > open and bodySize >= atr*dispMult
+bool bearDisp = close < open and bodySize >= atr*dispMult
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 7. FAIR VALUE GAPS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+bool bullFVG = low > high[2]
+bool bearFVG = high < low[2]
+
+var box bullFvgBox = na
+var box bearFvgBox = na
+
+if showFVG and barstate.isconfirmed
+    if bullFVG
+        if not na(bullFvgBox)
+            box.delete(bullFvgBox)
+        bullFvgBox := box.new(bar_index-2, low, bar_index+zoneLength, high[2], border_color=color.new(color.lime,30), bgcolor=color.new(color.lime,88), text="BULL FVG", text_color=color.lime, text_size=size.tiny)
+
+    if bearFVG
+        if not na(bearFvgBox)
+            box.delete(bearFvgBox)
+        bearFvgBox := box.new(bar_index-2, low[2], bar_index+zoneLength, high, border_color=color.new(color.red,30), bgcolor=color.new(color.red,88), text="BEAR FVG", text_color=color.red, text_size=size.tiny)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 8. MARKET STRUCTURE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+float recentHigh = ta.highest(high[1], structureLen)
+float recentLow = ta.lowest(low[1], structureLen)
+
+bool bullBOS = ta.crossover(close, recentHigh)
+bool bearBOS = ta.crossunder(close, recentLow)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 9. CONFIRMATION MEMORY
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+int sinceBullSweep = ta.barssince(bullSweep)
+int sinceBearSweep = ta.barssince(bearSweep)
+
+int sinceBullDisp = ta.barssince(bullDisp)
+int sinceBearDisp = ta.barssince(bearDisp)
+
+int sinceBullFVG = ta.barssince(bullFVG)
+int sinceBearFVG = ta.barssince(bearFVG)
+
+bool validBullSweep = not na(sinceBullSweep) and sinceBullSweep <= sweepBars
+bool validBearSweep = not na(sinceBearSweep) and sinceBearSweep <= sweepBars
+
+bool validBullDisp = not na(sinceBullDisp) and sinceBullDisp <= sweepBars
+bool validBearDisp = not na(sinceBearDisp) and sinceBearDisp <= sweepBars
+
+bool validBullFVG = not na(sinceBullFVG) and sinceBullFVG <= sweepBars
+bool validBearFVG = not na(sinceBearFVG) and sinceBearFVG <= sweepBars
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 10. S/R BASED A+ SETUPS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+bool buySignal = barstate.isconfirmed and not na(lastLow) and htfBias == 1 and validBullSweep and validBullDisp and bullBOS and (not requireFVG or validBullFVG)
+
+bool sellSignal = barstate.isconfirmed and not na(lastHigh) and htfBias == -1 and validBearSweep and validBearDisp and bearBOS and (not requireFVG or validBearFVG)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 11. ORDER BLOCKS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+var box bullOBBox = na
+var box bearOBBox = na
+
+if showOB and buySignal and close[1] < open[1]
+    if not na(bullOBBox)
+        box.delete(bullOBBox)
+
+    bullOBBox := box.new(bar_index[1], high[1], bar_index+zoneLength, low[1], border_color=color.green, bgcolor=color.new(color.green,85), text="BULL OB", text_color=color.green, text_size=size.tiny)
+
+if showOB and sellSignal and close[1] > open[1]
+    if not na(bearOBBox)
+        box.delete(bearOBBox)
+
+    bearOBBox := box.new(bar_index[1], high[1], bar_index+zoneLength, low[1], border_color=color.red, bgcolor=color.new(color.red,85), text="BEAR OB", text_color=color.red, text_size=size.tiny)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 12. BUY / SELL SIGNALS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+plotshape(buySignal, title="A+ BUY", style=shape.labelup, location=location.belowbar, color=color.lime, text="A+ BUY", textcolor=color.black, size=size.normal)
+
+plotshape(sellSignal, title="A+ SELL", style=shape.labeldown, location=location.abovebar, color=color.red, text="A+ SELL", textcolor=color.white, size=size.normal)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 13. DASHBOARD
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+var table dash = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black,15), border_width=1, border_color=color.gray)
+
+if barstate.islast
+    if showDash
+        table.cell(dash,0,0,"GOLD SMC PRO",text_color=color.white)
+        table.cell(dash,1,0,"STATUS",text_color=color.white)
+
+        table.cell(dash,0,1,"HTF BIAS",text_color=color.silver)
+        table.cell(dash,1,1,biasText,text_color=htfBias==1 ? color.lime : htfBias==-1 ? color.red : color.gray)
+
+        table.cell(dash,0,2,"SUPPORT",text_color=color.silver)
+        table.cell(dash,1,2,na(lastLow) ? "WAITING" : str.tostring(lastLow,format.mintick),text_color=color.lime)
+
+        table.cell(dash,0,3,"RESISTANCE",text_color=color.silver)
+        table.cell(dash,1,3,na(lastHigh) ? "WAITING" : str.tostring(lastHigh,format.mintick),text_color=color.red)
+
+        table.cell(dash,0,4,"SIGNAL",text_color=color.silver)
+        table.cell(dash,1,4,buySignal ? "A+ BUY" : sellSignal ? "A+ SELL" : "NO TRADE",text_color=buySignal ? color.lime : sellSignal ? color.red : color.gray)
+    else
+        table.clear(dash,0,0,1,4)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 14. ALERTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+alertcondition(buySignal,title="GOLD A+ BUY",message="GOLD A+ BUY | {{ticker}} | {{interval}}")
+
+alertcondition(sellSignal,title="GOLD A+ SELL",message="GOLD A+ SELL | {{ticker}} | {{interval}}")
